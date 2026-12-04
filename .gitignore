@@ -1,0 +1,36 @@
+# Gradle, Android Studio and local SDK configuration
+.gradle/
+.kotlin/
+build/
+.idea/
+*.iml
+local.properties
+.cxx/
+.externalNativeBuild/
+captures/
+
+# Downloaded native dependency and Android build outputs
+/app/libs/*.aar
+/app/libs/.sherpa-onnx-*.tmp
+*.apk
+*.aab
+*.apks
+*.hprof
+
+# Signing material and local credentials
+*.keystore
+*.jks
+*.p12
+*.pfx
+*.pem
+*.key
+signing.properties
+keystore.properties
+.env
+.env.*
+!.env.example
+.aws/
+
+# OS and editor files
+.DS_Store
+Thumbs.db

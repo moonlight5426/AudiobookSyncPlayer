@@ -1,0 +1,11 @@
+<resources>
+    <string name="app_name">ListenSync</string>
+    <string name="playback_channel">有声书播放</string>
+    <string name="local_audiobook">本地有声书</string>
+    <string name="seek_back">快退 %1$d 秒</string>
+    <string name="seek_forward">快进 %1$d 秒</string>
+    <string name="previous_chapter">上一章</string>
+    <string name="next_chapter">下一章</string>
+    <string name="play">播放</string>
+    <string name="pause">暂停</string>
+</resources>

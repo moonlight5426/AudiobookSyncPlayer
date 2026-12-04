@@ -1,0 +1,22 @@
+name: Feature request / 功能建议
+description: Suggest an improvement / 建议一项改进
+title: '[Feature] '
+labels: [enhancement]
+body:
+  - type: textarea
+    id: use-case
+    attributes:
+      label: Use case / 使用场景
+      description: What are you trying to do, and where do you get stuck? / 你想完成什么，遇到了什么困难？
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behavior / 期望的功能
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives or examples / 其他做法或示例

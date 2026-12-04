@@ -1,0 +1,7 @@
+<resources>
+    <style name="Theme.ListenSync" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">#F6F5F0</item>
+        <item name="android:windowActionModeOverlay">true</item>
+    </style>
+    <color name="launcher_background">#174840</color>
+</resources>

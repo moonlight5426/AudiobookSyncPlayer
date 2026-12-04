@@ -1,0 +1,35 @@
+name: Bug report / 缺陷报告
+description: Report a reproducible problem / 报告可复现的问题
+title: '[Bug] '
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For security reports, use the repository’s Security tab. Remove credentials,
+        private URLs, and personal information from attachments and logs.
+        安全问题请通过仓库的 Security 标签页提交。请从附件和日志中移除密钥、私有地址和个人信息。
+  - type: input
+    id: environment
+    attributes:
+      label: App version, Android version and device / 应用版本、系统版本和机型
+      placeholder: ListenSync 1.0.0, Android 15, device model
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce / 复现步骤
+      description: Include relevant audio format, ASR engine or comment source. / 请说明相关音频格式、识别引擎或评论源。
+    validations:
+      required: true
+  - type: textarea
+    id: behavior
+    attributes:
+      label: Expected and actual behavior / 预期与实际行为
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Redacted logs or screenshots / 脱敏后的日志或截图
