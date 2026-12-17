@@ -52,8 +52,6 @@ import com.listensync.audiobook.player.ChapterSkips
 import com.listensync.audiobook.ui.library.ImportOptions
 import com.listensync.audiobook.ui.library.LibraryScreen
 import com.listensync.audiobook.ui.player.AsrSettingsScreen
-import com.listensync.audiobook.ui.player.ChapterCommentsRoute
-import com.listensync.audiobook.ui.player.CommentSourcesScreen
 import com.listensync.audiobook.ui.player.PlayerScreen
 import com.listensync.audiobook.ui.player.PlaybackGuideDialog
 import com.listensync.audiobook.ui.player.NovelControls
@@ -219,13 +217,7 @@ class MainActivity : ComponentActivity() {
                             onSleepTimer = { model.setSleepTimer(it) },
                             onChapterSkips = { model.updateChapterSkips(bookId, it) },
                             onPlaybackGuide = { showPlaybackGuide = true },
-                            commentsPane = { chapter ->
-                                key(chapter.id) {
-                                    val title = novel?.chapters?.firstOrNull { it.mappedAudioChapterId == chapter.id }?.title
-                                    ChapterCommentsRoute(model, loaded.book, chapter, title) { nav.navigate("comment_sources") }
-                                }
-                            },
-                            transcriptPane = { chapter, position, duration, seekable ->
+                            transcriptPane = { chapter, position, duration, seekable, playing ->
                                 key(chapter.id) {
                                     val observed = remember(chapter.id) { model.observeTranscript(chapter.id) }
                                     val transcript by observed.collectAsStateWithLifecycle(initialValue = null)
@@ -279,6 +271,7 @@ class MainActivity : ComponentActivity() {
                                             batchState = batchState,
                                             positionMs = position,
                                             canSeek = seekable,
+                                            isPlaying = playing,
                                             onGenerate = { asrSettings?.let { model.transcription.generate(chapter, it) } },
                                             generatingEnabled = batchState?.running != true && voiceMatchState?.running != true,
                                             onCancel = { model.transcription.cancel(chapter.id) },
@@ -323,18 +316,6 @@ class MainActivity : ComponentActivity() {
                             TextButton(onClick = { nav.popBackStack() }) { Text("返回书架") }
                         }
                     }
-                }
-                composable("comment_sources") {
-                    val commentSettings by model.commentSettings.collectAsStateWithLifecycle()
-                    val customSources by model.customCommentSources.collectAsStateWithLifecycle()
-                    CommentSourcesScreen(
-                        settings = commentSettings, sources = customSources, onBack = { nav.popBackStack() },
-                        onAutoFetch = { model.setAutoFetchComments(it) },
-                        onBuiltInEnabled = { id, enabled -> model.setCommentBuiltInEnabled(id, enabled) },
-                        onCustomEnabled = { id, enabled -> model.setCustomCommentEnabled(id, enabled) },
-                        onDelete = { model.deleteCustomCommentSource(it) },
-                        onSave = model::saveCustomCommentSource,
-                    )
                 }
                 composable("asr_settings") {
                     AsrSettingsScreen(

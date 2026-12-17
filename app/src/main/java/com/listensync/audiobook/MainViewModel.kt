@@ -10,14 +10,9 @@ import com.listensync.audiobook.data.asr.BatchScope
 import com.listensync.audiobook.data.asr.BatchTranscriptMode
 import com.listensync.audiobook.data.asr.TranscriptBatchPlanner
 import com.listensync.audiobook.data.asr.VoiceMatchMode
-import com.listensync.audiobook.data.comments.CommentRule
 import com.listensync.audiobook.data.db.Chapter
-import com.listensync.audiobook.data.db.CustomCommentSource
 import com.listensync.audiobook.data.db.ShelfBook
 import com.listensync.audiobook.data.novel.ChapterMatcher
-import com.listensync.audiobook.data.prefs.CommentSearchOverride
-import com.listensync.audiobook.data.prefs.CommentSettings
-import java.util.UUID
 import com.listensync.audiobook.data.prefs.AsrSettings
 import com.listensync.audiobook.data.prefs.AutoTranscriptMode
 import com.listensync.audiobook.data.prefs.PlaybackSettings
@@ -183,55 +178,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             } finally {
                 _novelBusy.value = false
             }
-        }
-    }
-
-    val comments get() = container.comments
-    val commentSettings: StateFlow<CommentSettings?> = container.commentPreferences.settings
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
-    val customCommentSources = container.commentDao.observeCustomSources()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
-
-    fun observeCommentOverride(bookId: String, chapterId: String) =
-        container.commentPreferences.searchOverride(bookId, chapterId)
-
-    suspend fun saveCommentOverride(bookId: String, chapterId: String, override: CommentSearchOverride) =
-        container.commentPreferences.saveSearchOverride(bookId, chapterId, override)
-
-    fun setAutoFetchComments(enabled: Boolean) = updateCommentSettings {
-        container.commentPreferences.setAutoFetch(enabled)
-    }
-
-    fun setCommentBuiltInEnabled(id: String, enabled: Boolean) = updateCommentSettings {
-        container.commentPreferences.setBuiltInEnabled(id, enabled)
-    }
-
-    fun setCustomCommentEnabled(id: String, enabled: Boolean) = updateCommentSettings {
-        container.commentDao.setCustomEnabled(id, enabled)
-    }
-
-    fun deleteCustomCommentSource(id: String) = updateCommentSettings {
-        container.commentDao.removeCustomSource(id)
-    }
-
-    suspend fun saveCustomCommentSource(existing: CustomCommentSource?, name: String, ruleJson: String) {
-        require(name.isNotBlank() && name.length <= 64) { "请输入 1 至 64 字的来源名称" }
-        CommentRule.parse(ruleJson)
-        container.commentDao.saveCustomSource(
-            CustomCommentSource(
-                existing?.id ?: UUID.randomUUID().toString(), name.trim(), existing?.enabled ?: true,
-                ruleJson.trim(), System.currentTimeMillis(),
-            ),
-        )
-    }
-
-    private fun updateCommentSettings(action: suspend () -> Unit) = viewModelScope.launch {
-        try {
-            action()
-        } catch (error: CancellationException) {
-            throw error
-        } catch (_: Exception) {
-            messagesChannel.send("无法保存评论源设置")
         }
     }
 

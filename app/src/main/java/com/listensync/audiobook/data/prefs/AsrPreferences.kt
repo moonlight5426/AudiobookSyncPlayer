@@ -1,6 +1,7 @@
 package com.listensync.audiobook.data.prefs
 
 import android.content.Context
+import com.listensync.audiobook.data.asr.ModelMirror
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
@@ -37,6 +38,7 @@ data class AsrSettings(
     val autoPreloadNext: Boolean = false,
     val autoVoiceMatchChapter: Boolean = false,
     val autoVoiceMatchCascade: Boolean = true,
+    val mirror: ModelMirror = ModelMirror.AUTO,
 ) {
     fun endpoint(): HttpUrl {
         val url = requireNotNull(baseUrl.trim().trimEnd('/').toHttpUrlOrNull()) { "请输入有效的 API Base URL" }
@@ -58,6 +60,7 @@ class AsrPreferences(context: Context) {
     private val autoPreloadNext = booleanPreferencesKey("auto_preload_next")
     private val autoVoiceMatchChapter = booleanPreferencesKey("auto_voice_match_chapter")
     private val autoVoiceMatchCascade = booleanPreferencesKey("auto_voice_match_cascade")
+    private val mirror = stringPreferencesKey("offline_model_mirror")
     private val defaults = AsrSettings()
 
     val settings = store.data.catch {
@@ -69,6 +72,7 @@ class AsrPreferences(context: Context) {
             apiKey = prefs[apiKey].orEmpty(),
             model = prefs[model] ?: defaults.model,
             language = prefs[language] ?: defaults.language,
+            mirror = ModelMirror.entries.find { it.name == prefs[mirror] } ?: ModelMirror.AUTO,
             autoMode = AutoTranscriptMode.entries.find { it.name == prefs[autoMode] } ?: defaults.autoMode,
             autoPreloadNext = prefs[autoPreloadNext] ?: defaults.autoPreloadNext,
             autoVoiceMatchChapter = prefs[autoVoiceMatchChapter] ?: defaults.autoVoiceMatchChapter,
@@ -88,6 +92,7 @@ class AsrPreferences(context: Context) {
             prefs[apiKey] = settings.apiKey
             prefs[model] = settings.model
             prefs[language] = settings.language
+            prefs[mirror] = settings.mirror.name
             prefs[autoMode] = settings.autoMode.name
             prefs[autoPreloadNext] = settings.autoPreloadNext
             prefs[autoVoiceMatchChapter] = settings.autoVoiceMatchChapter

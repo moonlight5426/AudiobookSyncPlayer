@@ -15,15 +15,13 @@ import kotlinx.coroutines.flow.Flow
     entities = [
         Book::class, Chapter::class, PlaybackProgress::class, ChapterTranscript::class, TranscriptSegment::class,
         Novel::class, NovelChapter::class, ChapterAsrCache::class,
-        ChapterCommentFetch::class, ChapterComment::class, CustomCommentSource::class,
     ],
-    version = 5,
+    version = 6,
 )
 abstract class LibraryDatabase : RoomDatabase() {
     abstract fun libraryDao(): LibraryDao
     abstract fun transcriptDao(): TranscriptDao
     abstract fun novelDao(): NovelDao
-    abstract fun commentDao(): CommentDao
 }
 
 @Dao
@@ -94,11 +92,70 @@ abstract class LibraryDao {
     }
 }
 
+val MIGRATION_3_4 = object : Migration(3, 4) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("""
+            CREATE TABLE IF NOT EXISTS chapter_comment_fetches (
+                chapterId TEXT NOT NULL,
+                sourceId TEXT NOT NULL,
+                sourceName TEXT NOT NULL,
+                querySummary TEXT NOT NULL,
+                queryKey TEXT NOT NULL,
+                requestKey TEXT NOT NULL,
+                matchedBookTitle TEXT,
+                matchedChapterLabel TEXT,
+                fetchedAtMs INTEGER NOT NULL,
+                commentCount INTEGER NOT NULL,
+                PRIMARY KEY(chapterId, sourceId),
+                FOREIGN KEY(chapterId) REFERENCES chapters(id) ON UPDATE NO ACTION ON DELETE CASCADE
+            )
+        """.trimIndent())
+        db.execSQL("CREATE INDEX IF NOT EXISTS index_chapter_comment_fetches_sourceId_requestKey_fetchedAtMs ON chapter_comment_fetches (sourceId, requestKey, fetchedAtMs)")
+        db.execSQL("""
+            CREATE TABLE IF NOT EXISTS chapter_comments (
+                id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                chapterId TEXT NOT NULL,
+                sourceId TEXT NOT NULL,
+                externalId TEXT NOT NULL,
+                ordinal INTEGER NOT NULL,
+                author TEXT NOT NULL,
+                content TEXT NOT NULL,
+                publishedAtText TEXT,
+                likes INTEGER NOT NULL,
+                chapterMatched INTEGER NOT NULL,
+                sourceName TEXT NOT NULL,
+                sourceUrl TEXT,
+                FOREIGN KEY(chapterId) REFERENCES chapters(id) ON UPDATE NO ACTION ON DELETE CASCADE
+            )
+        """.trimIndent())
+        db.execSQL("CREATE INDEX IF NOT EXISTS index_chapter_comments_chapterId_sourceId_ordinal ON chapter_comments (chapterId, sourceId, ordinal)")
+        db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_chapter_comments_chapterId_sourceId_externalId ON chapter_comments (chapterId, sourceId, externalId)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS index_chapter_comments_sourceId ON chapter_comments (sourceId)")
+        db.execSQL("""
+            CREATE TABLE IF NOT EXISTS custom_comment_sources (
+                id TEXT NOT NULL PRIMARY KEY,
+                name TEXT NOT NULL,
+                enabled INTEGER NOT NULL,
+                ruleJson TEXT NOT NULL,
+                updatedAtMs INTEGER NOT NULL
+            )
+        """.trimIndent())
+    }
+}
+
 val MIGRATION_4_5 = object : Migration(4, 5) {
     override fun migrate(db: SupportSQLiteDatabase) {
         db.execSQL("ALTER TABLE chapters ADD COLUMN clipStartMs INTEGER NOT NULL DEFAULT 0")
         db.execSQL("ALTER TABLE chapters ADD COLUMN clipEndMs INTEGER")
         db.execSQL("ALTER TABLE books ADD COLUMN skipIntroSeconds INTEGER NOT NULL DEFAULT 0")
         db.execSQL("ALTER TABLE books ADD COLUMN skipOutroSeconds INTEGER NOT NULL DEFAULT 0")
+    }
+}
+
+val MIGRATION_5_6 = object : Migration(5, 6) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("DROP TABLE IF EXISTS chapter_comments")
+        db.execSQL("DROP TABLE IF EXISTS chapter_comment_fetches")
+        db.execSQL("DROP TABLE IF EXISTS custom_comment_sources")
     }
 }

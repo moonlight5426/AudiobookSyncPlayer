@@ -4,14 +4,14 @@
 
 1. 使用 JDK 17、Android SDK Platform 35 和 Build Tools 35.0.0。首次构建与 AAR 镜像配置见 [中文 README](README.md#构建与验证)。
 2. 在自己的分支修改，提交 PR 时描述复现方式、改动依据和验证结果。界面修改可附脱敏截图。请使用有权提供的测试素材，并从日志中删除 API Key、私有服务地址和个人信息。
-3. 运行 `./gradlew testDebugUnitTest assembleDebug lintDebug`。涉及 Room 时请保留历史 schema、提交新 schema 和迁移路径，并运行 `./gradlew testDebugUnitTest --tests '*LibraryMigrationTest'`。涉及音频、系统媒控或 ASR 时，按 README 的真机用例验证。
+3. 运行 `./gradlew testStandardDebugUnitTest assembleStandardDebug lintStandardDebug`。涉及 Room 时请保留历史 schema、提交新 schema 和迁移路径，并运行 `./gradlew testStandardDebugUnitTest --tests '*LibraryMigrationTest'`。涉及音频、系统媒控或 ASR 时，按 README 的真机用例验证。
 4. 用户可见的变化请同步更新中英文 README 和 `CHANGELOG.md`。提交代码前确认 AAR、APK、签名文件、IDE 配置和 Gradle 缓存处于忽略状态。
 
 ## Development and pull requests
 
 1. Use JDK 17, Android SDK Platform 35, and Build Tools 35.0.0. See the [English build instructions](README_EN.md#build-and-verify) for first-build and AAR mirror setup.
 2. Work on a branch and describe the problem, changes, and verification in your PR. Redacted screenshots are helpful for UI changes. Use test media you have permission to share, and remove API keys, private endpoints, and personal data from logs.
-3. Run `./gradlew testDebugUnitTest assembleDebug lintDebug`. For Room changes, retain historical schemas, include the new schema and migration path, and run `./gradlew testDebugUnitTest --tests '*LibraryMigrationTest'`. For audio, media controls, or ASR changes, use the device checks in the README.
+3. Run `./gradlew testStandardDebugUnitTest assembleStandardDebug lintStandardDebug`. For Room changes, retain historical schemas, include the new schema and migration path, and run `./gradlew testStandardDebugUnitTest --tests '*LibraryMigrationTest'`. For audio, media controls, or ASR changes, use the device checks in the README.
 4. Update both READMEs and `CHANGELOG.md` for user-facing changes. Keep local AARs, APKs, signing files, IDE settings, and build caches out of the commit.
 
 ## Release / 发布

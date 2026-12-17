@@ -29,11 +29,11 @@ jobs:
       - name: Install Android SDK packages
         run: sdkmanager --install 'platforms;android-35' 'build-tools;35.0.0'
       - name: Verify and assemble release
-        run: ./gradlew --no-daemon testDebugUnitTest lintDebug assembleRelease
+        run: ./gradlew --no-daemon testStandardDebugUnitTest lintStandardDebug assembleStandardRelease
       - name: Package APK and notices
         shell: bash
         run: |
-          apk_dir=app/build/outputs/apk/release
+          apk_dir=app/build/outputs/apk/standard/release
           version=$(jq -er '.elements[0].versionName' "$apk_dir/output-metadata.json")
           if [[ "$GITHUB_REF_NAME" != "v$version" ]]; then
             printf 'Release tag %s must match Android versionName %s\n' "$GITHUB_REF_NAME" "$version" >&2
@@ -42,7 +42,7 @@ jobs:
           mkdir -p release/bundle
           cp LICENSE THIRD_PARTY_NOTICES.md CHANGELOG.md release/bundle/
           cp -R licenses release/bundle/
-          cp "$apk_dir/app-release-unsigned.apk" release/bundle/ListenSync-unsigned.apk
+          cp "$apk_dir/app-standard-release-unsigned.apk" release/bundle/ListenSync-unsigned.apk
           (
             cd release/bundle
             zip -qr ../ListenSync-unsigned.zip .

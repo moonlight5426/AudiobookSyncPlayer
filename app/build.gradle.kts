@@ -1,4 +1,5 @@
 import java.net.URI
+import java.net.HttpURLConnection
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
@@ -7,6 +8,13 @@ import java.security.MessageDigest
 import java.util.HexFormat
 import org.gradle.work.DisableCachingByDefault
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+
+import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
+import org.apache.commons.compress.compressors.bzip2.BZip2CompressorInputStream
+
+buildscript {
+    dependencies { classpath(libs.commons.compress) }
+}
 
 plugins {
     alias(libs.plugins.android.application)
@@ -85,6 +93,142 @@ val downloadSherpaOnnxAar by tasks.registering(DownloadSherpaOnnxAar::class) {
     aarFile.set(sherpaOnnxAarFile)
 }
 
+@DisableCachingByDefault(because = "The verified model archive is cached locally")
+abstract class PrepareBundledSenseVoiceModel : DefaultTask() {
+    @get:Optional @get:InputFile @get:PathSensitive(PathSensitivity.NONE)
+    abstract val localArchive: RegularFileProperty
+    @get:Input abstract val mirror: Property<String>
+    @get:Input abstract val offline: Property<Boolean>
+    @get:LocalState abstract val cache: RegularFileProperty
+    @get:OutputDirectory abstract val assets: DirectoryProperty
+
+    private data class Artifact(val bytes: Long, val sha256: String)
+
+    private val official = Artifact(163002883L, "7d1efa2138a65b0b488df37f8b89e3d91a60676e416f515b952358d83dfd347e")
+    private val direct = mapOf(
+        "tokens.txt" to Artifact(315894L, "f449eb28dc567533d7fa59be34e2abca8784f771850c78a47fb731a31429a1dc"),
+        "model.int8.onnx" to Artifact(239233841L, "c71f0ce00bec95b07744e116345e33d8cbbe08cef896382cf907bf4b51a2cd51"),
+    )
+
+    private fun verified(file: File, expected: Artifact): Boolean {
+        if (!file.isFile || file.length() != expected.bytes) return false
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { stream ->
+            val buffer = ByteArray(128 * 1024)
+            while (true) {
+                val n = stream.read(buffer)
+                if (n < 0) break
+                digest.update(buffer, 0, n)
+            }
+        }
+        return HexFormat.of().formatHex(digest.digest()) == expected.sha256
+    }
+
+    // JDK 17 HttpURLConnection does not automatically follow HF-Mirror's HTTP 308.
+    private fun openModel(url: String): HttpURLConnection {
+        var current = URI(url)
+        repeat(8) {
+            val connection = current.toURL().openConnection() as HttpURLConnection
+            connection.instanceFollowRedirects = false
+            connection.connectTimeout = 15_000
+            connection.readTimeout = 60_000
+            val code = connection.responseCode
+            if (code in 200..299) return connection
+            val location = connection.getHeaderField("Location")
+            connection.disconnect()
+            check(code in listOf(301, 302, 303, 307, 308) && location != null) { "Model download HTTP $code" }
+            val next = current.resolve(location)
+            check(next.scheme == "https" || current.scheme == "http" && next.scheme == "http")
+            current = next
+        }
+        throw GradleException("Too many model redirects")
+    }
+
+    private fun obtain(file: File, expected: Artifact, url: String) {
+        if (verified(file, expected)) return
+        check(!offline.get()) { "Provide -PsenseVoiceModelFile or a verified model cache for offline builds" }
+        file.parentFile.mkdirs()
+        val temp = File.createTempFile("sensevoice", ".tmp", file.parentFile)
+        try {
+            openModel(url).inputStream.use { input ->
+                temp.outputStream().use { output ->
+                    val buffer = ByteArray(128 * 1024)
+                    var total = 0L
+                    while (true) {
+                        val n = input.read(buffer)
+                        if (n < 0) break
+                        total += n
+                        check(total <= expected.bytes) { "Oversized ${file.name}" }
+                        output.write(buffer, 0, n)
+                    }
+                }
+            }
+            check(verified(temp, expected)) { "Invalid ${file.name} (size or SHA-256)" }
+            Files.move(temp.toPath(), file.toPath(), REPLACE_EXISTING)
+        } finally {
+            temp.delete()
+        }
+    }
+
+    @TaskAction fun prepare() {
+        val dir = assets.dir("bundled_asr_model").get().asFile
+        val local = localArchive.orNull?.asFile
+        val input = local ?: cache.get().asFile
+        if (!verified(input, official)) {
+            check(local == null) { "Invalid local SenseVoice archive (size or SHA-256)" }
+            if (mirror.get().isBlank()) {
+                val base = "https://hf-mirror.com/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/main"
+                val files = input.parentFile.resolve("hf-mirror")
+                val ready = try {
+                    direct.forEach { (name, expected) -> obtain(files.resolve(name), expected, "$base/$name") }
+                    true
+                } catch (failure: Exception) {
+                    if (offline.get()) throw failure
+                    logger.warn("HF-Mirror failed (${failure.javaClass.simpleName}), trying GitHub Releases")
+                    false
+                }
+                if (ready) {
+                    logger.lifecycle("Using verified HF-Mirror SenseVoice files")
+                    dir.mkdirs()
+                    direct.keys.forEach { files.resolve(it).copyTo(dir.resolve(it), overwrite = true) }
+                    return
+                }
+            }
+            val url = mirror.get().ifBlank {
+                "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/${input.name}"
+            }
+            obtain(input, official, url)
+        }
+        dir.mkdirs()
+        val required = mutableSetOf("tokens.txt", "model.int8.onnx")
+        TarArchiveInputStream(BZip2CompressorInputStream(input.inputStream().buffered())).use { tar ->
+            while (true) {
+                // Gradle ships an older Commons Compress with a different getNextEntry return type.
+                @Suppress("DEPRECATION")
+                val entry = tar.nextTarEntry ?: break
+                val name = entry.name.substringAfterLast('/')
+                if (required.remove(name)) {
+                    check(entry.isFile && !entry.isLink && !entry.isSymbolicLink)
+                    check(dir.resolve(name).outputStream().use { tar.copyTo(it) } == entry.size)
+                }
+            }
+        }
+        check(required.isEmpty()) { "Missing SenseVoice files: $required" }
+    }
+}
+
+val localModel = providers.gradleProperty("senseVoiceModelFile")
+    .orElse(providers.environmentVariable("SENSE_VOICE_MODEL_FILE"))
+val prepareModel = tasks.register<PrepareBundledSenseVoiceModel>("prepareBundledSenseVoiceModel") {
+    localArchive.fileProvider(localModel.map { rootProject.file(it) })
+    mirror.set(providers.gradleProperty("senseVoiceModelUrl").orElse(providers.environmentVariable("SENSE_VOICE_MODEL_URL")).orElse(""))
+    cache.set(layout.projectDirectory.file("model-cache/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17.tar.bz2"))
+    offline.set(gradle.startParameter.isOffline)
+}
+androidComponents.onVariants(androidComponents.selector().withFlavor("model" to "bundled")) { variant ->
+    variant.sources.assets?.addGeneratedSourceDirectory(prepareModel, PrepareBundledSenseVoiceModel::assets)
+}
+
 android {
     namespace = "com.listensync.audiobook"
     compileSdk = 35
@@ -96,6 +240,20 @@ android {
         versionCode = 5
         versionName = "1.0.0"
     }
+
+    flavorDimensions += "model"
+    productFlavors {
+        create("standard") {
+            dimension = "model"
+            isDefault = true
+            buildConfigField("boolean", "HAS_BUNDLED_OFFLINE_MODEL", "false")
+        }
+        create("bundled") {
+            dimension = "model"
+            buildConfigField("boolean", "HAS_BUNDLED_OFFLINE_MODEL", "true")
+        }
+    }
+    androidResources { noCompress += "onnx" }
 
     buildTypes {
         release {
@@ -136,7 +294,6 @@ ksp {
 dependencies {
     implementation(files(sherpaOnnxAarFile) { builtBy(downloadSherpaOnnxAar) })
     implementation(libs.okhttp)
-    implementation(libs.jsoup)
     implementation(libs.serialization.json)
     implementation(libs.commons.compress)
     implementation(libs.androidx.core)

@@ -8,18 +8,17 @@ import androidx.room.Room
 import com.listensync.audiobook.data.asr.AudioChunkExtractor
 import com.listensync.audiobook.data.asr.OfflineModelRepository
 import com.listensync.audiobook.data.asr.TranscriptionManager
-import com.listensync.audiobook.data.comments.CommentManager
 import com.listensync.audiobook.data.db.LibraryDatabase
 import com.listensync.audiobook.data.db.MIGRATION_1_2
 import com.listensync.audiobook.data.db.MIGRATION_2_3
 import com.listensync.audiobook.data.db.MIGRATION_3_4
 import com.listensync.audiobook.data.db.MIGRATION_4_5
+import com.listensync.audiobook.data.db.MIGRATION_5_6
 import com.listensync.audiobook.data.db.PlaybackProgress
 import com.listensync.audiobook.data.importer.ArtworkFiles
 import com.listensync.audiobook.data.importer.AudioImporter
 import com.listensync.audiobook.data.novel.NovelImporter
 import com.listensync.audiobook.data.prefs.AsrPreferences
-import com.listensync.audiobook.data.prefs.CommentPreferences
 import com.listensync.audiobook.data.prefs.PlaybackPreferences
 import java.util.concurrent.TimeUnit
 import okhttp3.OkHttpClient
@@ -55,7 +54,7 @@ class AppContainer(context: Context) {
     private val application = context.applicationContext
     private val database by lazy {
         Room.databaseBuilder(application, LibraryDatabase::class.java, "listensync.db")
-            .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+            .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
             .build()
     }
     val library by lazy { database.libraryDao() }
@@ -64,7 +63,10 @@ class AppContainer(context: Context) {
     val novelImporter by lazy { NovelImporter(application, library, novels) }
     val asrPreferences by lazy { AsrPreferences(application) }
     private val asrHttp by lazy { OkHttpClient.Builder().followSslRedirects(false).readTimeout(120, TimeUnit.SECONDS).build() }
-    private val offlineModelRepository = lazy { OfflineModelRepository(application, applicationScope, asrHttp) }
+    private val offlineModelRepository = lazy {
+        val downloads = asrHttp.newBuilder().connectTimeout(15, TimeUnit.SECONDS).build()
+        OfflineModelRepository(application, applicationScope, downloads)
+    }
     val offlineModels by offlineModelRepository
 
     fun trimRecognizer() {
@@ -73,12 +75,6 @@ class AppContainer(context: Context) {
     val transcription by lazy {
         val cloud = asrHttp.newBuilder().followRedirects(false).followSslRedirects(false).build()
         TranscriptionManager(applicationScope, transcripts, novels, AudioChunkExtractor(application), offlineModels, cloud)
-    }
-    val commentDao by lazy { database.commentDao() }
-    val commentPreferences by lazy { CommentPreferences(application) }
-    val comments by lazy {
-        val http = OkHttpClient.Builder().callTimeout(15, TimeUnit.SECONDS).build()
-        CommentManager(applicationScope, commentDao, commentPreferences, http, "ListenSync/${BuildConfig.VERSION_NAME}")
     }
     val preferences by lazy { PlaybackPreferences(application) }
     val artwork by lazy { ArtworkFiles(application) }

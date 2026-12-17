@@ -8,7 +8,7 @@ import kotlinx.coroutines.ensureActive
 
 internal class SherpaTranscriptionEngine(
     private val extractor: AudioChunkExtractor,
-    model: OfflineModel,
+    model: OfflineModelSource,
     private val recognizer: OfflineRecognizer,
 ) : TranscriptionEngine {
     override val source = TranscriptSource.ASR_OFFLINE

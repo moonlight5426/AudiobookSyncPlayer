@@ -11,11 +11,9 @@ import com.k2fsa.sherpa.onnx.OfflineParaformerModelConfig
 import com.k2fsa.sherpa.onnx.OfflineRecognizer
 import com.k2fsa.sherpa.onnx.OfflineRecognizerConfig
 import com.k2fsa.sherpa.onnx.OfflineSenseVoiceModelConfig
-import com.listensync.audiobook.data.network.awaitResult
+import com.listensync.audiobook.BuildConfig
 import java.io.File
 import java.io.IOException
-import java.io.InputStream
-import java.security.MessageDigest
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -34,13 +32,15 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
-import okhttp3.Request
-import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
-import org.apache.commons.compress.compressors.bzip2.BZip2CompressorInputStream
 
 data class ModelProgress(val stage: String, val fraction: Float? = null)
 
-data class ModelStatus(val label: String? = null, val progress: ModelProgress? = null, val error: String? = null)
+data class ModelStatus(
+    val label: String? = null,
+    val progress: ModelProgress? = null,
+    val error: String? = null,
+    val canRestore: Boolean = false,
+)
 
 class OfflineModelRepository(
     private val context: Context,
@@ -55,8 +55,9 @@ class OfflineModelRepository(
     val status = _status.asStateFlow()
     private val _revision = MutableStateFlow(0)
     val revision = _revision.asStateFlow()
-    private var installed: OfflineModel? = null
-    private var cachedRecognizer: Pair<File, OfflineRecognizer>? = null
+    private var bundled = false
+    private var installed: OfflineModelSource? = null
+    private var cachedRecognizer: Pair<String, OfflineRecognizer>? = null
     private var idleRelease: Job? = null
     @Volatile private var trimRequested = false
     private var installation: Job? = null
@@ -70,51 +71,53 @@ class OfflineModelRepository(
                     val active = id?.let(root::resolve)
                     root.listFiles()?.filter { it.name.startsWith("model-") && it != active }
                         ?.forEach(File::deleteRecursively)
-                    active?.let { runCatching { OfflineModelFiles.validate(it) }.getOrNull() }
+                    bundled = BuildConfig.HAS_BUNDLED_OFFLINE_MODEL && runCatching {
+                        OfflineModelSource.available(true, context.assets.list(OfflineModelSource.Bundled.DIR).orEmpty().toList())
+                    }.getOrDefault(false)
+                    val external = active?.let { runCatching { OfflineModelFiles.validate(it) }.getOrNull() }
+                    OfflineModelSource.select(external, bundled)
                 }
-                _status.update { it.copy(label = installed?.label) }
+                _status.update { it.copy(label = installed?.label, canRestore = bundled && installed is OfflineModelSource.External) }
             }
             initialized.complete(Unit)
         }
     }
 
-    fun download() = install("下载推荐模型") { staging, report ->
-        val archive = staging.resolve("sensevoice.tar.bz2")
-        val request = Request.Builder().url(MODEL_URL).build()
-        client.newCall(request).awaitResult { response ->
-            if (!response.isSuccessful) throw IOException("模型下载失败（HTTP ${response.code}）")
-            val input = response.body?.byteStream() ?: throw IOException("模型下载响应为空")
-            val digest = MessageDigest.getInstance("SHA-256")
-            val count = copy(
-                input, archive, MODEL_BYTES,
-                onBytes = { bytes, size -> digest.update(bytes, 0, size) },
-                onProgress = { total -> report(ModelProgress("下载推荐模型", (total.toDouble() / MODEL_BYTES).toFloat())) },
-            )
-            val matches = MessageDigest.isEqual(digest.digest(), MODEL_SHA256.chunked(2).map { it.toInt(16).toByte() }.toByteArray())
-            if (count != MODEL_BYTES || !matches) throw IOException("模型下载不完整或校验失败")
-        }
+    fun download(mirror: ModelMirror) = install("下载推荐模型") { staging, report ->
+        downloadModel(client, staging, endpoints(mirror), report)
+    }
 
-        report(ModelProgress("解压并校验模型"))
+    fun downloadCustom(url: String) = install("自定义直链") { staging, report ->
+        requireNotNull(modelUrl(url)) { "请输入不含用户名和密码的 HTTP(S) 链接" }
+        downloadModel(client, staging, listOf(ModelEndpoint("自定义直链", url, official = false)), report)
+    }
+
+    fun importArchive(uri: Uri) = install("读取模型压缩包") { staging, report ->
+        val archive = staging.resolve("模型.tar.bz2")
         val coroutine = currentCoroutineContext()
-        val expected = setOf(OfflineModelFiles.TOKENS_NAME, "model.int8.onnx")
-        val copied = mutableSetOf<String>()
-        archive.inputStream().buffered().use { compressed ->
-            TarArchiveInputStream(BZip2CompressorInputStream(compressed)).use { tar ->
-                while (true) {
-                    coroutine.ensureActive()
-                    val entry = tar.nextEntry ?: break
-                    val name = entry.name.substringAfterLast('/')
-                    if (name !in expected) continue
-                    if (!entry.isFile || entry.isLink || entry.isSymbolicLink || !copied.add(name)) {
-                        throw IOException("模型归档结构无效")
-                    }
-                    val count = copy(tar, staging.resolve(name), sizeLimit(name), onProgress = { coroutine.ensureActive() })
-                    if (count != entry.size) throw IOException("模型归档中的文件不完整")
-                }
+        val stream = context.contentResolver.openInputStream(uri) ?: throw IOException("无法读取压缩包")
+        stream.use { input ->
+            copyModelFile(input, archive, MAX_ARCHIVE) {
+                coroutine.ensureActive()
+                report(ModelProgress("读取模型压缩包 · ${it / 1024 / 1024} MiB"))
             }
         }
-        if (copied != expected) throw IOException("模型归档缺少必要文件")
-        archive.delete()
+        report(ModelProgress("解压并校验模型"))
+        extractModel(archive, staging)
+    }
+
+    fun restoreBundled() = changeModel("恢复内置模型") {
+        useModel.withLock {
+            val old = installed as? OfflineModelSource.External ?: return@withLock
+            val next = OfflineModelSource.select(null, bundled) ?: return@withLock
+            currentCoroutineContext().ensureActive()
+            releaseRecognizer()
+            index.delete()
+            installed = next
+            _status.update { it.copy(label = next.label, canRestore = false) }
+            _revision.update { it + 1 }
+            old.model.onnx.parentFile?.deleteRecursively()
+        }
     }
 
     fun import(tree: Uri) = install("读取模型文件夹") { staging, report ->
@@ -127,11 +130,10 @@ class OfflineModelRepository(
             report(ModelProgress("复制 $name", if (size > 0) 0f else null))
             val stream = context.contentResolver.openInputStream(uri) ?: throw IOException("无法读取 $name")
             stream.use {
-                val copied = copy(it, staging.resolve(name), sizeLimit(name), onProgress = { total ->
+                copyModelFile(it, staging.resolve(name), sizeLimit(name), if (size > 0) size else -1) { total ->
                     coroutine.ensureActive()
                     report(ModelProgress("复制 $name", if (size > 0) (total.toDouble() / size).toFloat().coerceAtMost(1f) else null))
-                })
-                if (size > 0 && copied != size) throw IOException("$name 复制不完整")
+                }
             }
         }
     }
@@ -141,7 +143,7 @@ class OfflineModelRepository(
     }
 
     internal suspend fun <T> withRecognizer(
-        action: suspend (OfflineModel, OfflineRecognizer) -> T,
+        action: suspend (OfflineModelSource, OfflineRecognizer) -> T,
     ): T {
         initialized.await()
         return withContext(Dispatchers.IO) {
@@ -149,13 +151,13 @@ class OfflineModelRepository(
                 idleRelease?.cancel()
                 if (trimRequested) releaseRecognizer()
                 val model = installed ?: throw AsrFailure("请在 ASR 设置中下载或导入离线模型", fatalForBatch = true)
-                val directory = model.onnx.parentFile
+                val key = model.key
                 val cached = cachedRecognizer
-                val recognizer = if (cached != null && cached.first == directory) {
+                val recognizer = if (cached != null && cached.first == key) {
                     cached.second
                 } else {
                     releaseRecognizer()
-                    createRecognizer(model).also { cachedRecognizer = requireNotNull(directory) to it }
+                    createRecognizer(model).also { cachedRecognizer = key to it }
                 }
                 try {
                     action(model, recognizer)
@@ -189,13 +191,13 @@ class OfflineModelRepository(
         cached?.second?.release()
     }
 
-    private fun createRecognizer(model: OfflineModel): OfflineRecognizer {
+    private fun createRecognizer(model: OfflineModelSource): OfflineRecognizer {
         val config = OfflineModelConfig(
-            tokens = model.tokens.absolutePath,
+            tokens = model.tokens,
             numThreads = (Runtime.getRuntime().availableProcessors() / 2).coerceIn(2, 4),
             debug = false,
         )
-        val path = model.onnx.absolutePath
+        val path = model.path
         when (model.kind) {
             OfflineModelKind.SENSE_VOICE -> config.senseVoice = OfflineSenseVoiceModelConfig(
                 model = path, language = "auto", useInverseTextNormalization = true,
@@ -207,7 +209,7 @@ class OfflineModelRepository(
         }
         return try {
             OfflineRecognizer(
-                assetManager = null,
+                assetManager = if (model is OfflineModelSource.Bundled) context.assets else null,
                 config = OfflineRecognizerConfig(
                     featConfig = FeatureConfig(sampleRate = ASR_SAMPLE_RATE, featureDim = 80),
                     modelConfig = config,
@@ -219,42 +221,48 @@ class OfflineModelRepository(
     }
 
     private fun install(stage: String, work: suspend (File, (ModelProgress) -> Unit) -> Unit) {
+        changeModel(stage) {
+            val staging = root.resolve("model-${UUID.randomUUID()}")
+            if (!staging.mkdirs()) throw IOException("无法创建模型目录")
+            var published = false
+            try {
+                work(staging) { progress -> _status.update { it.copy(progress = progress) } }
+                val validated = OfflineModelFiles.validate(staging)
+                _status.update { it.copy(progress = ModelProgress("正在启用模型")) }
+                useModel.withLock {
+                    currentCoroutineContext().ensureActive()
+                    withContext(NonCancellable) {
+                        val output = index.startWrite()
+                        try {
+                            output.write(staging.name.encodeToByteArray())
+                            index.finishWrite(output)
+                        } catch (error: Exception) {
+                            index.failWrite(output)
+                            throw error
+                        }
+                        val old = installed
+                        releaseRecognizer()
+                        installed = OfflineModelSource.External(validated)
+                        published = true
+                        _status.update { it.copy(label = validated.label, canRestore = bundled) }
+                        _revision.update { it + 1 }
+                        (old as? OfflineModelSource.External)?.model?.onnx?.parentFile?.deleteRecursively()
+                    }
+                }
+            } finally {
+                if (!published) staging.deleteRecursively()
+            }
+        }
+    }
+
+    private fun changeModel(stage: String, action: suspend () -> Unit) {
         if (installation != null) return
         _status.update { it.copy(progress = ModelProgress(stage), error = null) }
         installation = scope.launch {
             try {
                 initialized.await()
                 withContext(Dispatchers.IO) {
-                    val staging = root.resolve("model-${UUID.randomUUID()}")
-                    if (!staging.mkdirs()) throw IOException("无法创建模型目录")
-                    var published = false
-                    try {
-                        work(staging) { progress -> _status.update { it.copy(progress = progress) } }
-                        val validated = OfflineModelFiles.validate(staging)
-                        _status.update { it.copy(progress = ModelProgress("正在启用模型")) }
-                        useModel.withLock {
-                            currentCoroutineContext().ensureActive()
-                            withContext(NonCancellable) {
-                                val output = index.startWrite()
-                                try {
-                                    output.write(staging.name.encodeToByteArray())
-                                    index.finishWrite(output)
-                                } catch (error: Exception) {
-                                    index.failWrite(output)
-                                    throw error
-                                }
-                                val old = installed
-                                releaseRecognizer()
-                                installed = validated
-                                published = true
-                                _status.update { it.copy(label = validated.label) }
-                                _revision.update { it + 1 }
-                                old?.onnx?.parentFile?.deleteRecursively()
-                            }
-                        }
-                    } finally {
-                        if (!published) staging.deleteRecursively()
-                    }
+                    action()
                 }
             } catch (error: CancellationException) {
                 throw error
@@ -290,34 +298,7 @@ class OfflineModelRepository(
         OfflineModelFiles.MAX_ONNX_BYTES
     }
 
-    private fun copy(
-        source: InputStream,
-        target: File,
-        limit: Long,
-        onBytes: (ByteArray, Int) -> Unit = { _, _ -> },
-        onProgress: (Long) -> Unit,
-    ): Long {
-        val buffer = ByteArray(128 * 1024)
-        var total = 0L
-        target.outputStream().use { output ->
-            while (true) {
-                val size = source.read(buffer)
-                if (size < 0) break
-                total += size
-                if (total > limit) throw IOException("模型文件大小超出限制")
-                output.write(buffer, 0, size)
-                onBytes(buffer, size)
-                onProgress(total)
-            }
-        }
-        return total
-    }
-
     companion object {
         private const val RECOGNIZER_IDLE_MS = 120_000L
-        private const val MODEL_URL =
-            "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17.tar.bz2"
-        private const val MODEL_SHA256 = "7d1efa2138a65b0b488df37f8b89e3d91a60676e416f515b952358d83dfd347e"
-        private const val MODEL_BYTES = 163002883L
     }
 }

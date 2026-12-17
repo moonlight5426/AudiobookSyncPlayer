@@ -13,7 +13,6 @@ ListenSync 源码采用 [Apache-2.0](LICENSE)。第三方组件继续适用各�
 | Coil | Apache-2.0 | [Source](https://github.com/coil-kt/coil/tree/2.7.0) |
 | OkHttp and its Okio dependency | Apache-2.0 | [OkHttp license](licenses/okhttp-LICENSE.txt), [Okio](https://github.com/square/okio) |
 | Apache Commons Compress and its Apache Commons dependencies | Apache-2.0 | [Source](https://commons.apache.org/proper/commons-compress/), [NOTICE](licenses/commons-compress-NOTICE.txt) |
-| jsoup | MIT | [License and copyright](licenses/jsoup-LICENSE.txt) |
 | sherpa-onnx 2.0.3 | Apache-2.0 | [Upstream release](https://github.com/k2-fsa/sherpa-onnx/releases/tag/v2.0.3), [license](licenses/sherpa-onnx-LICENSE.txt) |
 | ONNX Runtime 1.28.2, bundled by sherpa-onnx | MIT and third-party terms | [Android binary source release](https://github.com/csukuangfj/onnxruntime-libs/releases/tag/v1.28.2), [source revision `33ca962`](https://github.com/intel/onnxruntime/tree/33ca9628233dc8f002435e868d4c2e9f82766ca1), [license](licenses/onnxruntime-LICENSE.txt), [upstream third-party notices](licenses/onnxruntime-ThirdPartyNotices.txt) |
 
@@ -40,6 +39,6 @@ Gradle Wrapper 和 Android Gradle Plugin 采用 Apache-2.0。Android SDK、Build
 
 ## Models and external services / 模型及外部服务
 
-The recommended SenseVoice model is a separate download. Refer to the [model card](https://huggingface.co/FunAudioLLM/SenseVoiceSmall) and the [sherpa-onnx model distribution](https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models) for model-specific terms. Imported models, media, and novels are subject to their own terms. Cloud transcription providers and comment sites such as Douban and Bangumi are external services and their terms apply when used.
+The recommended SenseVoice model is included in bundled builds and available separately for standard builds. Refer to the [model card](https://huggingface.co/FunAudioLLM/SenseVoiceSmall) and the [sherpa-onnx model distribution](https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models) for model-specific terms. Imported models, media, and novels are subject to their own terms. Cloud transcription providers are external services and their terms apply when used.
 
-推荐的 SenseVoice 模型单独下载，许可条款请参照[模型卡](https://huggingface.co/FunAudioLLM/SenseVoiceSmall)和 [sherpa-onnx 模型发布页](https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models)。用户导入的模型、音频和小说遵循各自条款。使用云转写服务及豆瓣、Bangumi 等外部评论来源时，适用相应服务条款。
+推荐的 SenseVoice 模型在内置版中随应用提供，标准版可单独下载，许可条款请参照[模型卡](https://huggingface.co/FunAudioLLM/SenseVoiceSmall)和 [sherpa-onnx 模型发布页](https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models)。用户导入的模型、音频和小说遵循各自条款。使用云转写服务时，适用相应服务条款。

@@ -13,7 +13,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LibraryMigrationTest {
-    @Test fun migratesV1ThroughV5AndPreservesDataAndConstraints() {
+    @Test fun migratesV1ThroughV6AndPreservesDataAndConstraints() {
         DriverManager.getConnection("jdbc:sqlite::memory:").use { db ->
             db.exec("PRAGMA foreign_keys = ON")
             db.createSchema(1)
@@ -22,7 +22,7 @@ class LibraryMigrationTest {
             db.exec("INSERT INTO chapters VALUES ('ch2','book',1,'第二章','content://ch2',15000)")
             db.exec("INSERT INTO playback_progress VALUES ('book','ch2',4200,456)")
 
-            val migrations = listOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+            val migrations = listOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
             for (migration in migrations) {
                 assertEquals(listOf(listOf(migration.startVersion.toString())), db.rows("PRAGMA user_version"))
                 val before = db.tableNames().associateWith { table ->
@@ -40,7 +40,11 @@ class LibraryMigrationTest {
                     assertEquals(fresh.structure(), db.structure())
                 }
                 assertTrue(db.rows("PRAGMA foreign_key_check").isEmpty())
-                for ((table, previous) in before) {
+                val removed = if (migration.endVersion == 6) {
+                    setOf("chapter_comments", "chapter_comment_fetches", "custom_comment_sources")
+                } else emptySet()
+                assertEquals(removed, before.keys - db.tableNames())
+                for ((table, previous) in before - removed) {
                     val (columns, oldRows) = previous
                     assertEquals("$table after v${migration.endVersion}", oldRows,
                         db.rows("SELECT $columns FROM \"$table\" ORDER BY rowid"))
@@ -48,7 +52,7 @@ class LibraryMigrationTest {
                 db.seedNewTables(migration.endVersion)
             }
 
-            assertEquals(listOf(listOf("5")), db.rows("PRAGMA user_version"))
+            assertEquals(listOf(listOf("6")), db.rows("PRAGMA user_version"))
             assertEquals(listOf(listOf("0", "0")), db.rows("SELECT skipIntroSeconds, skipOutroSeconds FROM books"))
             assertEquals(List(2) { listOf("0", null) }, db.rows("SELECT clipStartMs, clipEndMs FROM chapters"))
             assertEquals(listOf(listOf("ok")), db.rows("PRAGMA integrity_check"))
@@ -62,10 +66,9 @@ class LibraryMigrationTest {
             assertTrue(db.rows("SELECT * FROM playback_progress").isEmpty())
             assertEquals(listOf(listOf(null)), db.rows("SELECT mappedAudioChapterId FROM novel_chapters"))
             db.exec("DELETE FROM books WHERE id='book'")
-            for (table in db.tableNames().filterNot { it in setOf("room_master_table", "custom_comment_sources") }) {
+            for (table in db.tableNames() - "room_master_table") {
                 assertTrue("$table should cascade", db.rows("SELECT * FROM \"$table\"").isEmpty())
             }
-            assertEquals(listOf(listOf("custom")), db.rows("SELECT id FROM custom_comment_sources"))
         }
     }
 

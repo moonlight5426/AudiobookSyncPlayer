@@ -2,8 +2,8 @@ package com.listensync.audiobook.ui.player
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -26,22 +28,24 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.listensync.audiobook.data.asr.BatchTranscriptionState
 import com.listensync.audiobook.data.asr.TranscriptionState
 import com.listensync.audiobook.data.db.TranscriptSegment
@@ -51,9 +55,8 @@ import com.listensync.audiobook.data.novel.NovelTextAligner
 import com.listensync.audiobook.data.prefs.AsrEngineChoice
 import com.listensync.audiobook.player.PlaybackMath
 import kotlin.math.roundToInt
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.launch
 
 @Composable
 fun TranscriptPane(
@@ -62,6 +65,7 @@ fun TranscriptPane(
     engine: AsrEngineChoice?,
     batchState: BatchTranscriptionState?,
     positionMs: StateFlow<Long>,
+    isPlaying: Boolean,
     canSeek: Boolean,
     onGenerate: () -> Unit,
     generatingEnabled: Boolean,
@@ -132,7 +136,7 @@ fun TranscriptPane(
                     )
                 }
             }
-            TranscriptList(transcript, positionMs, canSeek, onSeek, Modifier.weight(1f))
+            TranscriptList(transcript, positionMs, isPlaying, canSeek, onSeek, Modifier.weight(1f))
         }
     }
 
@@ -142,6 +146,7 @@ fun TranscriptPane(
 private fun TranscriptList(
     transcript: TranscriptWithSegments,
     positionMs: StateFlow<Long>,
+    isPlaying: Boolean,
     canSeek: Boolean,
     onSeek: (Long) -> Unit,
     modifier: Modifier = Modifier,
@@ -151,20 +156,32 @@ private fun TranscriptList(
     val active by remember(segments, position) {
         derivedStateOf(structuralEqualityPolicy()) { TranscriptSyncMath.activeSegmentIndex(segments, position.value) }
     }
-    val list = rememberLazyListState(initialFirstVisibleItemIndex = active.coerceAtLeast(0))
-    val scope = rememberCoroutineScope()
+    val list = rememberLazyListState(initialFirstVisibleItemIndex = TranscriptSyncMath.followTargetIndex(active))
+    var touching by remember { mutableStateOf(false) }
+    var manualScrollToken by remember { mutableIntStateOf(0) }
     var following by rememberSaveable { mutableStateOf(true) }
     val manualScroll = remember {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                if (source == NestedScrollSource.UserInput && available.y != 0f) following = false
+                if (source == NestedScrollSource.UserInput && available.y != 0f) {
+                    following = false
+                    manualScrollToken++
+                }
                 return Offset.Zero
             }
         }
     }
+    // Sentence changes during playback must not restart the idle timer.
+    val canReturn = TranscriptSyncMath.shouldAutoReturn(following, isPlaying, active, list.isScrollInProgress)
+    LaunchedEffect(canReturn, touching, manualScrollToken) {
+        if (canReturn && !touching) {
+            delay(TranscriptSyncMath.AUTO_RETURN_IDLE_MS)
+            following = true
+        }
+    }
     LaunchedEffect(active, following, transcript.transcript.updatedAtMs) {
         if (following && active >= 0) {
-            val target = (active - 1).coerceAtLeast(0)
+            val target = TranscriptSyncMath.followTargetIndex(active)
             if (list.firstVisibleItemIndex != target || list.firstVisibleItemScrollOffset != 0) {
                 list.animateScrollToItem(target)
             }
@@ -173,7 +190,17 @@ private fun TranscriptList(
 
     Box(modifier.fillMaxWidth()) {
         LazyColumn(
-            Modifier.fillMaxSize().nestedScroll(manualScroll), state = list,
+            Modifier.fillMaxSize().nestedScroll(manualScroll).pointerInput(Unit) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    touching = true
+                    try {
+                        while (awaitPointerEvent().changes.any { it.pressed }) Unit
+                    } finally {
+                        touching = false
+                    }
+                }
+            }, state = list,
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = if (following) 16.dp else 78.dp),
             verticalArrangement = Arrangement.spacedBy(3.dp),
         ) {
@@ -186,12 +213,7 @@ private fun TranscriptList(
         }
         if (!following && active >= 0) {
             ExtendedFloatingActionButton(
-                onClick = {
-                    scope.launch {
-                        list.scrollToItem(active)
-                        following = true
-                    }
-                },
+                onClick = { following = true },
                 modifier = Modifier.align(Alignment.BottomEnd).padding(end = 14.dp, bottom = 10.dp),
             ) { Text("回到当前句") }
         }

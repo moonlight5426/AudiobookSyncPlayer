@@ -1,70 +1,82 @@
 package com.listensync.audiobook.ui.player
 
+import android.os.SystemClock
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
-import androidx.compose.material3.Icon
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SecondaryTabRow
-import androidx.compose.material3.Surface
-import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SuggestionChip
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.compose.currentStateAsState
+import androidx.media3.session.R as Media3Resources
 import com.listensync.audiobook.R
 import com.listensync.audiobook.data.db.BookContents
 import com.listensync.audiobook.data.db.Chapter
 import com.listensync.audiobook.data.prefs.PlaybackSettings
+import com.listensync.audiobook.player.ChapterSkips
 import com.listensync.audiobook.player.PlaybackMath
 import com.listensync.audiobook.player.PlaybackState
-import com.listensync.audiobook.player.ChapterSkips
 import com.listensync.audiobook.player.SleepTimer
 import com.listensync.audiobook.ui.CoverArt
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.listensync.audiobook.ui.theme.surfaceBorder
 import java.io.File
+import kotlin.math.roundToLong
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlin.math.roundToLong
-import androidx.media3.session.R as Media3Resources
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -88,8 +100,7 @@ fun PlayerScreen(
     onSleepTimer: (Int) -> Unit,
     onChapterSkips: (ChapterSkips) -> Unit,
     onPlaybackGuide: () -> Unit,
-    transcriptPane: @Composable (Chapter, StateFlow<Long>, Long, Boolean) -> Unit,
-    commentsPane: @Composable (Chapter) -> Unit,
+    transcriptPane: @Composable (Chapter, StateFlow<Long>, Long, Boolean, Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var showSpeed by rememberSaveable { mutableStateOf(false) }
@@ -97,7 +108,10 @@ fun PlayerScreen(
     var showTimer by rememberSaveable { mutableStateOf(false) }
     var showSkips by rememberSaveable { mutableStateOf(false) }
     var showMenu by rememberSaveable { mutableStateOf(false) }
-    var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+    val pagerState = rememberPagerState(initialPage = 0, pageCount = { 2 })
+    val scope = rememberCoroutineScope()
+    var showAwake by rememberSaveable { mutableStateOf(false) }
+    var awake by rememberSaveable(stateSaver = ScreenAwakeSaver) { mutableStateOf<ScreenAwakeMode>(ScreenAwakeMode.Off) }
 
     val active = playback.bookId == contents.book.id
     val chapterId = if (active) playback.chapterId else contents.progress?.chapterId
@@ -105,6 +119,26 @@ fun PlayerScreen(
         contents.chapters.indexOfFirst { it.id == chapterId }.coerceAtLeast(0)
     }
     val chapter = contents.chapters.getOrNull(currentIndex)
+    val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
+    val visible = lifecycle.isAtLeast(Lifecycle.State.RESUMED)
+    var now by remember(awake, visible) { mutableLongStateOf(SystemClock.elapsedRealtime()) }
+    val mode = awake.resolve(now, chapter?.id)
+    LaunchedEffect(awake, chapter?.id, visible) {
+        now = SystemClock.elapsedRealtime()
+        awake = awake.resolve(now, chapter?.id)
+        while (visible && awake is ScreenAwakeMode.Timed) {
+            delay((awake.remainingMs(now) - 1) % 1_000 + 1)
+            now = SystemClock.elapsedRealtime()
+            awake = awake.resolve(now, chapter?.id)
+        }
+    }
+    val view = LocalView.current
+    val keepScreenOn = visible && mode.isEnabled(now)
+    DisposableEffect(view, keepScreenOn) {
+        view.keepScreenOn = keepScreenOn
+        onDispose { view.keepScreenOn = false }
+    }
+    val awakeLabel = mode.label(now)
     val hasPrev = active && currentIndex > 0
     val hasNext = active && currentIndex in 0 until contents.chapters.lastIndex
     val speed = if (active) playback.speed else settings.speed
@@ -129,6 +163,7 @@ fun PlayerScreen(
                     contents.book.title, Modifier.weight(1f).padding(horizontal = 4.dp),
                     style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
+                ScreenAwakeControl(awakeLabel) { showAwake = true }
                 TimerControl(sleepTimer, active) { showTimer = true }
                 Box {
                     IconButton(onClick = { showMenu = true }) {
@@ -143,6 +178,10 @@ fun PlayerScreen(
                             showMenu = false
                             onPlaybackGuide()
                         })
+                        DropdownMenuItem(text = { Text("屏幕常亮 / 亮屏定时") }, onClick = {
+                            showMenu = false
+                            showAwake = true
+                        })
                         DropdownMenuItem(text = { Text("ASR 设置") }, onClick = {
                             showMenu = false
                             onAsrSettings()
@@ -151,22 +190,26 @@ fun PlayerScreen(
                 }
             }
 
-            SecondaryTabRow(selectedTabIndex = selectedTab) {
-                listOf("封面", "文稿同步", "章节评论").forEachIndexed { index, label ->
+            SecondaryTabRow(selectedTabIndex = pagerState.currentPage) {
+                listOf("封面", "文稿同步").forEachIndexed { index, label ->
                     Tab(
-                        selected = selectedTab == index, onClick = { selectedTab = index },
+                        selected = pagerState.currentPage == index,
+                        onClick = { scope.launch { pagerState.animateScrollToPage(index) } },
                         text = { Text(label, textAlign = TextAlign.Center) },
                     )
                 }
             }
-            Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-                when (selectedTab) {
+            HorizontalPager(
+                state = pagerState, beyondViewportPageCount = 1,
+                modifier = Modifier.fillMaxWidth().weight(1f),
+            ) { page ->
+                when (page) {
                     0 -> CoverPage(
                         chapter, contents.chapters.size, artworkFile, speed, sleepTimer, chapterSkips, active,
+                        awakeLabel = awakeLabel, onAwake = { showAwake = true },
                         onSpeed = { showSpeed = true }, onTimer = { showTimer = true }, onSkips = { showSkips = true },
                     )
-                    1 -> chapter?.let { transcriptPane(it, position, duration, seekable) }
-                    else -> chapter?.let { commentsPane(it) }
+                    else -> chapter?.let { transcriptPane(it, position, duration, seekable, playing) }
                 }
             }
         }
@@ -239,6 +282,9 @@ fun PlayerScreen(
     }
 
     if (showSpeed) SpeedDialog(speed = speed, onChange = onSpeed, onDismiss = { showSpeed = false })
+    if (showAwake) {
+        ScreenAwakeSheet(awakeLabel, chapter?.id?.takeIf { active }, { awake = it }) { showAwake = false }
+    }
     if (showTimer) {
         SleepTimerSheet(sleepTimer, active && playback.chapterId != null, onSleepTimer) { showTimer = false }
     }
@@ -277,6 +323,8 @@ private fun CoverPage(
     skips: ChapterSkips,
     active: Boolean,
     onSpeed: () -> Unit,
+    awakeLabel: String?,
+    onAwake: () -> Unit,
     onTimer: () -> Unit,
     onSkips: () -> Unit,
 ) {
@@ -309,6 +357,10 @@ private fun CoverPage(
                     label = { Text("倍速 ${PlaybackMath.formatSpeed(speed)}") },
                 )
                 SleepStatusChip(sleepTimer, active, onTimer)
+                SuggestionChip(
+                    onClick = onAwake, border = surfaceBorder(),
+                    label = { Text(awakeLabel ?: "熄屏跟随系统", style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum")) },
+                )
                 SuggestionChip(
                     onClick = onSkips, border = surfaceBorder(),
                     label = {

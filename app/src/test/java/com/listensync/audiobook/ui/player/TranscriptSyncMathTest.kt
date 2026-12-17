@@ -28,4 +28,22 @@ class TranscriptSyncMathTest {
         assertEquals(1, TranscriptSyncMath.activeSegmentIndex(segments, 3500))
         assertEquals(2, TranscriptSyncMath.activeSegmentIndex(segments, 8000))
     }
+
+    @Test fun idleDelayIsFiveSeconds() {
+        assertEquals(5_000L, TranscriptSyncMath.AUTO_RETURN_IDLE_MS)
+    }
+
+    @Test fun followTargetKeepsOnePreviousLine() {
+        assertEquals(0, TranscriptSyncMath.followTargetIndex(-1))
+        assertEquals(0, TranscriptSyncMath.followTargetIndex(0))
+        assertEquals(4, TranscriptSyncMath.followTargetIndex(5))
+    }
+
+    @Test fun autoReturnRequiresIdlePlaybackAndValidHighlight() {
+        assertEquals(true, TranscriptSyncMath.shouldAutoReturn(false, true, 0, false))
+        assertEquals(false, TranscriptSyncMath.shouldAutoReturn(true, true, 0, false))
+        assertEquals(false, TranscriptSyncMath.shouldAutoReturn(false, false, 0, false))
+        assertEquals(false, TranscriptSyncMath.shouldAutoReturn(false, true, -1, false))
+        assertEquals(false, TranscriptSyncMath.shouldAutoReturn(false, true, 0, true))
+    }
 }

@@ -32,23 +32,23 @@ jobs:
       - name: Verify clean checkout and build
         run: |
           test ! -e app/libs/sherpa-onnx-2.0.3.aar
-          ./gradlew --no-daemon testDebugUnitTest assembleDebug lintDebug
+          ./gradlew --no-daemon testStandardDebugUnitTest assembleStandardDebug lintStandardDebug
       - name: Upload unit test and lint reports
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: android-verification-reports
           path: |
-            app/build/test-results/testDebugUnitTest/
-            app/build/reports/tests/testDebugUnitTest/
-            app/build/reports/lint-results-debug.*
+            app/build/test-results/testStandardDebugUnitTest/
+            app/build/reports/tests/testStandardDebugUnitTest/
+            app/build/reports/lint-results-standardDebug.*
           retention-days: 14
       - name: Upload debug APK and notices
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ListenSync-debug
           path: |
-            app/build/outputs/apk/debug/app-debug.apk
+            app/build/outputs/apk/standard/debug/app-standard-debug.apk
             LICENSE
             THIRD_PARTY_NOTICES.md
             licenses/

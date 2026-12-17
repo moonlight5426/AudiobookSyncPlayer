@@ -34,3 +34,4 @@ keystore.properties
 # OS and editor files
 .DS_Store
 Thumbs.db
+/app/model-cache/

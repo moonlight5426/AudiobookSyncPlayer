@@ -3,6 +3,7 @@ package com.listensync.audiobook.ui.player
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -43,6 +44,11 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.listensync.audiobook.R
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import com.listensync.audiobook.data.asr.ModelMirror
+import com.listensync.audiobook.data.asr.modelUrl
 import com.listensync.audiobook.data.asr.OfflineModelRepository
 import com.listensync.audiobook.data.prefs.AsrEngineChoice
 import com.listensync.audiobook.data.prefs.AsrSettings
@@ -93,6 +99,26 @@ private fun SettingsForm(
     var saving by remember { mutableStateOf(false) }
     val status by models.status.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
+    var mirror by rememberSaveable { mutableStateOf(initial.mirror) }
+    var expanded by remember { mutableStateOf(false) }
+    var showLink by remember { mutableStateOf(false) }
+    var link by remember { mutableStateOf("") }
+    var restore by remember { mutableStateOf(false) }
+    val idle = status.progress == null
+    val archive = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) {
+        if (it != null) models.importArchive(it)
+    }
+    if (restore) {
+        AlertDialog(
+            onDismissRequest = { restore = false },
+            title = { Text("恢复内置模型？") },
+            text = { Text("将移除应用内安装的外部模型副本，保留原始文件。") },
+            confirmButton = {
+                TextButton(onClick = { restore = false; models.restoreBundled() }) { Text("恢复") }
+            },
+            dismissButton = { TextButton(onClick = { restore = false }) { Text("取消") } },
+        )
+    }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) {
         if (it != null) models.import(it)
     }
@@ -116,15 +142,48 @@ private fun SettingsForm(
             item { HorizontalDivider() }
             item {
                 Text("离线模型", style = MaterialTheme.typography.titleMedium)
-                Text(status.label ?: "尚未安装。可下载推荐的 SenseVoice 中文模型，或导入本地模型文件夹。")
+                Text(status.label ?: "尚未安装。可下载推荐模型或导入本地压缩包或文件夹。")
             }
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    OutlinedButton(onClick = models::download, enabled = status.progress == null) {
-                        Text("下载 SenseVoice（约 155 MiB）")
+                    Box {
+                        TextButton(onClick = { expanded = true }, enabled = idle) {
+                            Text("下载来源：${mirror.label} ▾")
+                        }
+                        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                            ModelMirror.entries.forEach { option ->
+                                DropdownMenuItem(text = { Text(option.label) }, onClick = {
+                                    mirror = option
+                                    expanded = false
+                                })
+                            }
+                        }
+                    }
+                    OutlinedButton(onClick = { models.download(mirror) }, enabled = idle) {
+                        Text("下载推荐模型（SenseVoice）")
+                    }
+                    OutlinedButton(onClick = { archive.launch(arrayOf("*/*")) }, enabled = idle) {
+                        Text("导入模型压缩包（.tar.bz2）")
                     }
                     OutlinedButton(onClick = { picker.launch(null) }, enabled = status.progress == null) {
                         Text("导入模型文件夹")
+                    }
+                    TextButton(onClick = { showLink = !showLink }) {
+                        Text(if (showLink) "收起自定义直链" else "自定义直链下载")
+                    }
+                    if (showLink) {
+                        val url = modelUrl(link)
+                        OutlinedTextField(
+                            value = link, onValueChange = { link = it }, singleLine = true,
+                            label = { Text("模型压缩包直链（.tar.bz2）") },
+                            modifier = Modifier.fillMaxWidth(), isError = link.isNotBlank() && url == null,
+                        )
+                        if (link.isNotBlank() && url == null) Text("请输入不含用户名和密码的 HTTP(S) 链接")
+                        if (url?.scheme == "http") Text("HTTP 明文传输可能被篡改，建议使用 HTTPS。", color = MaterialTheme.colorScheme.error)
+                        Button(onClick = { models.downloadCustom(link) }, enabled = idle && url != null) { Text("下载并安装") }
+                    }
+                    if (status.canRestore) {
+                        TextButton(onClick = { restore = true }, enabled = idle) { Text("恢复内置模型") }
                     }
                 }
             }
@@ -236,6 +295,7 @@ private fun SettingsForm(
                             onSave(
                                 AsrSettings(
                                     engine = engine,
+                                    mirror = mirror,
                                     baseUrl = baseUrl.trim(),
                                     apiKey = key.trim(),
                                     model = cloudModel.trim(),
