@@ -2,8 +2,12 @@
 
 ## Unreleased / 未发布
 
-- Prepare the repository for public development under Apache-2.0, with bilingual documentation, contribution and security guides, Android CI, and a tag-triggered release draft. / 以 Apache-2.0 整理开源仓库，新增双语文档、贡献与安全指南、Android CI 和标签触发的发布草稿。
-- Fetch the pinned sherpa-onnx 2.0.3 AAR on demand and verify its SHA-256. Build with the official asset, a byte-identical mirror, or a verified local copy. / 构建时按需下载并校验 sherpa-onnx 2.0.3 AAR，支持官方文件、镜像及离线手动放置。
+## 1.1.0
+
+- Remove the chapter comments feature, custom comment rules, and the `jsoup` dependency; upgrade the Room schema to v6 with `MIGRATION_5_6` while preserving v1→v6 migrations and existing user data. / 移除章节评论功能、自定义评论规则及 `jsoup` 依赖；Room 数据库升至 v6（`MIGRATION_5_6` 删除评论表），完整保留 v1→v6 迁移链与已有用户数据。
+- Add horizontal swipe navigation between the cover and transcript pages with `HorizontalPager`, auto-return to the active transcript line after 5 seconds of idle time during playback (free browsing while paused), and permission-free temporary keep-screen-on presets, chapter-end mode, and always-on controls in the player. / 播放页支持封面与文稿同步页左右滑动切换；播放中手动滑动文稿并在无操作 5 秒后自动平滑回到当前高亮句（暂停时可自由浏览）；新增零权限临时亮屏定时、播完本章前亮屏与播放页常亮控制。
+- Add domestic-first `HF-Mirror` → `GitHub Releases` fallback for downloading the SenseVoice model, direct `.tar.bz2` archive import, custom download URLs, and an optional `bundled` product flavor that packages uncompressed ONNX assets for zero-network offline recognition. / 新增国内优先 `HF-Mirror` → `GitHub Releases` 自动回退下载 SenseVoice 离线模型、本地 `.tar.bz2` 压缩包免解压直接导入、自定义直链下载，以及内置未压缩模型资产、开箱即用的 `bundled` 构建风味。
+- Prepare the repository for public development under Apache-2.0, with bilingual documentation, contribution and security guides, Android CI, a tag-triggered release draft, and on-demand `sherpa-onnx` 2.0.3 AAR SHA-256 verification. / 以 Apache-2.0 整理开源仓库，包含双语文档、贡献与安全指南、Android CI、标签触发的发布草稿，以及按需下载并校验 SHA-256 的 `sherpa-onnx` 2.0.3 AAR。
 
 ## 1.0.0
 
